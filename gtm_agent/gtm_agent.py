@@ -38,6 +38,16 @@ MODEL_NAME = "gpt-4o-mini"
 # ---------------------------------------------------------------------------
 # Tools
 # ---------------------------------------------------------------------------
+CONTACT_FIELDS = (
+    "prospect_id",
+    "name",
+    "email",
+    "disqualified",
+    "annual_revenue",
+    "enrichment_source",
+)
+
+
 @tool
 def lookup_offering(offering_id: str) -> dict:
     "Look up an offering by offering_id (e.g. 'OFFER-10001'). Returns the offering and a found flag."
@@ -57,8 +67,11 @@ def build_prospect_profile(prospect_id: str) -> dict:
     if rec is None:
         return {"prospect_profile": None, "found": False}
     built = {
-        "prospect_id": prospect_id,
-        **rec,
+        **{
+            field: prospect_id if field == "prospect_id" else rec[field]
+            for field in CONTACT_FIELDS
+            if field == "prospect_id" or field in rec
+        },
         "engagement_history": data_service.fetch_engagement_history(prospect_id),
         "account_details": data_service.fetch_account_details(prospect_id),
         "tech_stack": data_service.fetch_tech_stack(prospect_id),
@@ -111,9 +124,14 @@ def score_prospect(prospect_profile: dict, offering: dict | None = None) -> dict
     pid = prospect_profile.get("prospect_id")
     if pid is not None:
         prospect_profile = {**prospect_profile, "tech_stack": data_service.fetch_tech_stack(pid)}
+    scoring_profile = {
+        field: prospect_profile[field]
+        for field in ("prospect_id", "name", "annual_revenue", "account_details", "tech_stack")
+        if field in prospect_profile
+    }
     user = (
         "Offering:\n" + json.dumps(offering, indent=2) +
-        "\n\nProspect profile:\n" + json.dumps(prospect_profile, indent=2)
+        "\n\nProspect profile:\n" + json.dumps(scoring_profile, indent=2)
     )
     result = _scoring_llm.invoke([
         {"role": "system", "content": SCORING_PROMPT},
@@ -131,9 +149,9 @@ def get_prospect(prospect_id: str) -> dict:
     # Carry the contact fields through, dropping the bulky enrichment blobs the
     # caller can pull from build_prospect_profile instead.
     contact = {
-        "prospect_id": prospect_id,
-        **{k: v for k, v in record.items()
-           if k not in ("engagement_history", "account_details", "tech_stack")},
+        field: prospect_id if field == "prospect_id" else record[field]
+        for field in CONTACT_FIELDS
+        if field == "prospect_id" or field in record
     }
     return {"prospect": contact, "found": True}
 
